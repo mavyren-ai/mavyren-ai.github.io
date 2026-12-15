@@ -2991,7 +2991,8 @@ async function requestAnswer() {
   }
   busy = true; $('sendBtn').disabled = true; $('sendBtn').querySelector('span').textContent = 'Думаю…';
   addWaiting();
-  const responseModel = autoModelEnabled ? chooseNovaModelForPrompt(prompt || userContent) .id : model;
+  const latestUserMessage = [...history].reverse().find(message => message.role === 'user');
+  const responseModel = autoModelEnabled ? chooseNovaModelForPrompt(latestUserMessage?.content || '').id : model;
   const responseModelName = getModelName(responseModel);
   if (autoModelEnabled) showToast('Автовыбор MAVYREN: ' + responseModelName);
   try {
