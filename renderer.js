@@ -71,6 +71,7 @@ const NOVA_MODEL_AUTO_KEY='nova-model-auto-v1';
 let autoModelEnabled=localStorage.getItem(NOVA_MODEL_AUTO_KEY)==='true';
 let activeProjectFilter='all';
 let novaWorkspaceSyncPromise=null;
+let novaWorkspaceSyncPending=false;
 let activeAgentProfile=null,currentPluginFilter='all';
 let devProject = null;
 let devFiles = [];
@@ -427,6 +428,7 @@ function createNovaProject() {
   const project = { id: newId(), name, createdAt: Date.now(), updatedAt: Date.now() };
   saveNovaProjects([...projects, project]);
   activeProjectFilter = project.id;
+  try { localStorage.setItem(NOVA_PROJECTS_KEY + ':active-filter', activeProjectFilter); } catch { /* non-critical preference */ }
   renderHistory($('historySearch')?.value || '');
   showToast('Проект «' + name + '» создан');
 }
@@ -449,6 +451,7 @@ function assignChatToProject(chat) {
     }
     chat.projectId = project.id;
     activeProjectFilter = project.id;
+    try { localStorage.setItem(NOVA_PROJECTS_KEY + ':active-filter', activeProjectFilter); } catch { /* non-critical preference */ }
   }
   chat.updatedAt = Date.now();
   saveConversations();
@@ -2312,7 +2315,14 @@ async function syncNovaWorkspaceData() {
     if (status) { status.textContent = 'Только на этом устройстве'; status.className = 'workspace-sync-status'; }
     return false;
   }
-  if (novaWorkspaceSyncPromise) return novaWorkspaceSyncPromise;
+  if (novaWorkspaceSyncPromise) {
+    novaWorkspaceSyncPending = true;
+    return novaWorkspaceSyncPromise.then(result => {
+      if (!novaWorkspaceSyncPending) return result;
+      novaWorkspaceSyncPending = false;
+      return syncNovaWorkspaceData();
+    });
+  }
   if (status) { status.textContent = 'Синхронизация…'; status.className = 'workspace-sync-status'; }
   novaWorkspaceSyncPromise = (async () => {
     const { db } = getFirebase();
