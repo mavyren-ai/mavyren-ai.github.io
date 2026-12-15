@@ -25,7 +25,7 @@ test('desktop sign-in uses a random one-time state and expires the local callbac
 });
 
 test('desktop sign-in callback binds only to loopback and the official site origin', () => {
-  assert.match(main, /DESKTOP_AUTH_ORIGIN\s*=\s*'https:\/\/nova-neural\.github\.io'/);
+  assert.match(main, /DESKTOP_AUTH_ORIGIN\s*=\s*'https:\/\/mavyren-ai\.github\.io'/);
   assert.match(main, /server\.listen\(0,\s*'127\.0\.0\.1'/);
   assert.match(main, /req\.url\s*!==\s*'\/callback'/);
 });
@@ -119,7 +119,7 @@ test('computer command prompt discourages destructive and elevated operations', 
 });
 
 test('tariff buttons lead to the official website and do not claim payment is active', () => {
-  assert.match(renderer, /https:\/\/nova-neural\.github\.io\/plans\.html/);
+  assert.match(renderer, /https:\/\/mavyren-ai\.github\.io\/plans\.html/);
   assert.match(plans, /Оплата пока не подключена/);
   assert.match(plans, /сейчас списаний и приёма платежей через MAVYREN AI нет/i);
 });
