@@ -3256,3 +3256,12 @@ html[data-theme="dark"] .workspace-sync-status.is-warning{background:#3a2f1e;bor
 .project-delete:hover{opacity:1;border-color:#efd1d1;background:#fff2f2;color:#b24b54}
 html[data-theme="dark"] .project-delete{color:#81978a}
 html[data-theme="dark"] .project-delete:hover{border-color:#714448;background:#382326;color:#f0a8ae}
+
+/* MAVYREN 3.0 utility actions */
+.workspace-sync-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.workspace-sync-actions .tool-link-button{white-space:nowrap}
+.tool-actions .tool-link-button:disabled{opacity:.42;cursor:not-allowed}
+@media(max-width:560px){
+  .workspace-sync-actions{justify-content:flex-start}
+  .workspace-sync-actions .tool-link-button{font-size:8px;padding:6px 8px}
+}
