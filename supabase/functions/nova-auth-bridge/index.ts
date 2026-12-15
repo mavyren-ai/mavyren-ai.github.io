@@ -4,7 +4,6 @@ const FIREBASE_PROJECT_ID = "nova-ai-b6481";
 const REDIRECT_URL = "https://mavyren-ai.github.io/";
 const ALLOWED_ORIGINS = new Set([
   "https://mavyren-ai.github.io",
-  "https://apa768799-coder.github.io",
 ]);
 
 function corsHeadersFor(origin: string | null = null) {
