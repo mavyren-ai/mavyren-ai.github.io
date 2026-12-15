@@ -174,7 +174,10 @@ jobs:
 
           const contactsGrid = html.match(/<div class="contacts-grid">([\s\S]*?)<\/div>\s*<div class="contacts-footer">/);
           const contactCards = contactsGrid ? (contactsGrid[1].match(/class="contact-card /g) || []).length : 0;
-          if (contactCards !== 5) throw new Error('Expected 5 contact cards, found ' + contactCards);
+          if (contactCards !== 4) throw new Error('Expected 4 contact cards after removing the public Telegram channel, found ' + contactCards);
+          if (!html.includes('https://discord.gg/vHhBpwv9X') || html.includes('https://t.me/NOVAI_AI')) {
+            throw new Error('Discord community link must remain and the public Telegram channel link must be absent');
+          }
 
           for (const oldTab of ['navDeveloper','navResearch','navCompare','navTools']) {
             if (!new RegExp('id="' + oldTab + '"[^>]*hidden').test(html)) {
