@@ -47,6 +47,12 @@ const NOVA_MEMORY_KEY = 'nova-long-memory-v1';
 const NOVA_AUTOMATIONS_KEY = 'nova-automations-v1';
 const NOVA_CUSTOM_AGENTS_KEY='nova-custom-agents-v1';
 const NOVA_ENABLED_PLUGINS_KEY='nova-enabled-plugins-v1';
+const NOVA_PROJECTS_KEY='nova-projects-v1';
+const NOVA_WORKSPACE_TOMBSTONES_KEY='nova-workspace-tombstones-v1';
+const NOVA_MODEL_AUTO_KEY='nova-model-auto-v1';
+let autoModelEnabled=localStorage.getItem(NOVA_MODEL_AUTO_KEY)==='true';
+let activeProjectFilter='all';
+let novaWorkspaceSyncPromise=null;
 let activeAgentProfile=null,currentPluginFilter='all';
 let devProject = null;
 let devFiles = [];
@@ -212,11 +218,39 @@ function safeParse(value, fallback) { try { return JSON.parse(value) ?? fallback
 function newId() { return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`; }
 function getModelName(id = model) { return $('modelSelect').querySelector(`option[value="${CSS.escape(id)}"]`)?.textContent || id; }
 function getModelMeta(id = model) { return MODEL_GUIDE.find(item => item.id === id) || MODEL_GUIDE[0]; }
+function setAutoModelEnabled(enabled, notify = true) {
+  autoModelEnabled = Boolean(enabled);
+  try { localStorage.setItem(NOVA_MODEL_AUTO_KEY, String(autoModelEnabled)); } catch (error) { console.warn('[MAVYREN] Could not save auto-model preference:', error?.message || error); }
+  const toggle = $('modelAutoToggle');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(autoModelEnabled));
+    toggle.textContent = autoModelEnabled ? 'AUTO ✓' : 'AUTO';
+    toggle.title = autoModelEnabled ? 'Автовыбор включён — нажми, чтобы выключить' : 'Автоматически выбирать модель MAVYREN под задачу';
+  }
+  updateModelDisplay();
+  if (notify) showToast(autoModelEnabled ? 'Автовыбор модели включён' : 'Ручной выбор модели включён');
+}
+function chooseNovaModelForPrompt(rawPrompt) {
+  const text = String(rawPrompt || '').toLocaleLowerCase('ru');
+  const pick = id => MODEL_GUIDE.find(item => item.id === id) || MODEL_GUIDE[0];
+  if (/(архитектур|рефактор|ревью|code review|сложн.*код|оптимизир.*код|алгоритм|отлад.*ошиб|debug|typescript|backend|api|sql)/i.test(text)) return pick('free/claude-sonnet-4.6');
+  if (/(документ|длинн.*текст|больш.*файл|суммир.*файл|извлеч.*данн|сравни.*источник|контекст)/i.test(text)) return pick('free/kimi-k3');
+  if (/(придумай|иде[яи]|назван|слоган|сценар|рассказ|истори|креатив|дизайн|стиль|сюжет)/i.test(text)) return pick('free/muse-spark-1.3');
+  if (/(докажи|математик|логик|многоэтап|глубок|стратег|планирован|исследован|проанализир|сравни|почему)/i.test(text)) return pick('free/gemini-3.1-pro');
+  if (/(код|программ|javascript|python|html|css|ошибк|функци|скрипт|игр|godot|unity|electron)/i.test(text)) return pick('free/deepseek-v4-pro-0813');
+  if (text.length < 180 && !/(подробно|объясни|разбер|анализ)/i.test(text)) return pick('free/glm-5.3-flashx');
+  return pick('free/gemini-4-hydrogen');
+}
 function updateModelDisplay() {
   const meta = getModelMeta();
-  $('modelCurrentName').textContent = meta.name;
-  $('modelCurrentHint').textContent = meta.tag;
+  $('modelCurrentName').textContent = autoModelEnabled ? 'Автовыбор MAVYREN' : meta.name;
+  $('modelCurrentHint').textContent = autoModelEnabled ? 'Подбирает модель под задачу' : meta.tag;
   $('modelPickerButton').setAttribute('aria-expanded', $('modelPickerModal').classList.contains('show') ? 'true' : 'false');
+  const toggle = $('modelAutoToggle');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(autoModelEnabled));
+    toggle.textContent = autoModelEnabled ? 'AUTO ✓' : 'AUTO';
+  }
 }
 function renderModelList() {
   const query = $('modelSearch').value.trim().toLocaleLowerCase('ru');
@@ -263,6 +297,7 @@ function closeModelPicker() {
 function selectModel(id) {
   if (!MODEL_GUIDE.some(item => item.id === id)) return;
   model = id; $('modelSelect').value = id; localStorage.setItem(MODEL_KEY, model);
+  if (autoModelEnabled) setAutoModelEnabled(false, false);
   updateModelDisplay(); $('codexSynthesisName').textContent = getModelName(); if (activeWorkspace === 'codex') $('modelCurrentHint').textContent = 'Финальная модель синтеза команды'; closeModelPicker(); showToast(`Выбрана модель: ${getModelName()}`);
 }
 function showToast(message, type = 'success') {
@@ -348,7 +383,7 @@ function persistConversation() {
   if (!activeChatId || !history.length) return;
   let chat = conversations.find(c => c.id === activeChatId);
   if (!chat) {
-    chat = { id: activeChatId, title: 'Новый диалог', messages: [], updatedAt: Date.now(), pinned: false };
+    chat = { id: activeChatId, title: 'Новый диалог', messages: [], updatedAt: Date.now(), pinned: false, projectId: activeProjectFilter === 'all' ? null : activeProjectFilter };
     conversations.unshift(chat);
   }
   chat.messages = history.map(m => ({ role: m.role, content: m.content, ...(m.displayContent ? { displayContent: m.displayContent } : {}) }));
@@ -380,6 +415,11 @@ function createHistoryButton(chat) {
     e.stopPropagation(); chat.pinned = !chat.pinned; conversations.sort(sortChats); saveConversations(); if (novaFirebaseUser) writeFirebaseConversation(chat).catch(error => console.warn('[MAVYREN] Pin sync deferred:', error?.message || error)); renderHistory($('historySearch').value);
     showToast(chat.pinned ? 'Диалог закреплён' : 'Диалог откреплён');
   });
+  const move = document.createElement('button');
+  move.className = 'history-project'; move.type = 'button'; move.textContent = '▱';
+  move.title = chat.projectId ? 'Изменить проект диалога' : 'Добавить диалог в проект';
+  move.setAttribute('aria-label', move.title);
+  move.addEventListener('click', event => { event.stopPropagation(); assignChatToProject(chat); });
   const remove = document.createElement('button');
   remove.className = 'history-remove'; remove.type = 'button'; remove.textContent = '×'; remove.title = 'Удалить диалог';
   remove.addEventListener('click', e => {
@@ -390,7 +430,7 @@ function createHistoryButton(chat) {
     if (activeChatId === chat.id) createNewChat(); else renderHistory($('historySearch').value);
     showToast('Диалог удалён');
   });
-  open.append(title, pin, remove);
+  open.append(title, move, pin, remove);
   open.addEventListener('click', () => openConversation(chat.id));
   open.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openConversation(chat.id); } });
   row.appendChild(open);
@@ -400,7 +440,8 @@ function renderHistory(filter = '') {
   const q = filter.trim().toLocaleLowerCase('ru');
   const filtered = conversations.filter(c => {
     const searchable = `${c.title || ''} ${c.messages.map(m => m.content).join(' ')}`.toLocaleLowerCase('ru');
-    return searchable.includes(q);
+    const matchesProject = activeProjectFilter === 'all' || c.projectId === activeProjectFilter;
+    return matchesProject && searchable.includes(q);
   }).sort(sortChats);
   const historyCount = $('historyCount');
   if (historyCount) historyCount.textContent = String(conversations.length);
@@ -417,6 +458,7 @@ function renderHistory(filter = '') {
   renderList($('pinnedList'), pinned, 'Закрепи важные диалоги');
   renderList($('historyList'), recent, 'Новая история начнётся здесь');
   $('pinnedHeading').style.display = pinned.length || !q ? 'block' : 'none';
+  renderProjectList();
 }
 function openConversation(id) {
   if (busy) { showToast('Дождись завершения ответа', 'error'); return; }
@@ -880,6 +922,7 @@ async function writeFirebaseConversation(chat) {
     title: String(chat.title || 'Новый диалог').slice(0, 120),
     updatedAt: Number(chat.updatedAt || Date.now()),
     pinned: Boolean(chat.pinned),
+    projectId: typeof chat.projectId === 'string' ? chat.projectId.slice(0, 80) : null,
     customTitle: Boolean(chat.customTitle),
     messageCount: chat.messages.length,
     serverUpdatedAt: window.firebase.firestore.FieldValue.serverTimestamp()
@@ -1517,7 +1560,7 @@ function setWorkspace(name) {
   $('chatTitle').textContent = ({chat:activeChatId?(conversations.find(c=>c.id===activeChatId)?.title||'Диалог'):'Новый диалог',codex:'MAVYREN CODEX',nanoBanana:'MAVYREN Nano Banana',developer:'MAVYREN Developer Studio',research:'MAVYREN Deep Research',compare:'MAVYREN Model Lab',tools:'MAVYREN AI Tools',agents:'MAVYREN Agents',plugins:'MAVYREN Plugins',plans:'Тарифы MAVYREN AI',contacts:'Контакты MAVYREN AI',admin:'MAVYREN Control Center'})[activeWorkspace];
   $('renameChat').hidden = !isChat;
   $('exportChat').hidden = !isChat;
-  $('modelCurrentHint').textContent = activeWorkspace === 'codex' ? 'Финальная модель синтеза команды' : getModelMeta().tag;
+  $('modelCurrentHint').textContent = activeWorkspace === 'codex' ? 'Финальная модель синтеза команды' : (autoModelEnabled ? 'Подбирает модель под задачу' : getModelMeta().tag);
   $('codexSynthesisName').textContent = getModelName();
   if (activeWorkspace === 'codex') { renderCodexTeamGrid(true); $('codexTask').focus(); }
   if (activeWorkspace === 'developer') $('devTerminalCommand')?.focus();
@@ -2396,8 +2439,9 @@ async function requestAnswer() {
   }
   busy = true; $('sendBtn').disabled = true; $('sendBtn').querySelector('span').textContent = 'Думаю…';
   addWaiting();
-  const responseModel = model;
+  const responseModel = autoModelEnabled ? chooseNovaModelForPrompt(prompt || userContent) .id : model;
   const responseModelName = getModelName(responseModel);
+  if (autoModelEnabled) showToast('Автовыбор MAVYREN: ' + responseModelName);
   try {
     const reasoningPrompt = { ...systemPrompt, content: systemPrompt.content + '\\n' + getReasoningInstruction() };
     const answer = await invokeNovaModel(responseModel, [reasoningPrompt, ...enrichedHistory.map(({ role, content }) => ({ role, content }))]);
@@ -2852,6 +2896,7 @@ $('authSignOut').addEventListener('click', async () => {
 });
 
 $('modelPickerButton').addEventListener('click', openModelPicker);
+$('modelAutoToggle')?.addEventListener('click', () => setAutoModelEnabled(!autoModelEnabled));
 $('modelPickerClose').addEventListener('click', closeModelPicker);
 $('modelPickerModal').addEventListener('click', e => { if (e.target === $('modelPickerModal')) closeModelPicker(); });
 $('modelSearch').addEventListener('input', renderModelList);
@@ -2869,6 +2914,7 @@ $('renameChat').addEventListener('click', () => {
   chat.title = title.trim().slice(0, 64); chat.customTitle = true; saveConversations(); $('chatTitle').textContent = chat.title; renderHistory($('historySearch').value); showToast('Название обновлено');
 });
 $('historySearch').addEventListener('input', e => renderHistory(e.target.value));
+$('projectCreateButton')?.addEventListener('click', createNovaProject);
 const reasoningLevelControl = $('reasoningLevel');
 const reasoningTrigger = $('reasoningTrigger');
 const reasoningMenu = $('reasoningMenu');
@@ -3073,8 +3119,9 @@ document.addEventListener('keydown', e => {
   applyTheme(savedTheme);
   const savedModel = localStorage.getItem(MODEL_KEY) || localStorage.getItem('nova-model-v3') || localStorage.getItem('nova-model');
   if (savedModel && [...$('modelSelect').options].some(o => o.value === savedModel)) model = savedModel;
+  autoModelEnabled = localStorage.getItem(NOVA_MODEL_AUTO_KEY) === 'true';
   const startup = $('novaStartupScreen');
   if (startup) startup.addEventListener('animationend', event => { if (event.target === startup) startup.remove(); }, { once: true });
-  $('modelSelect').value = model; updateModelLabel(); updateModelDisplay(); loadConversations(); updateSiteCodeCount(); renderCodexTeamGrid(true); $('codexSynthesisName').textContent = getModelName(); setWorkspace('chat');renderNovaMemory();renderAutomations();startPromptTypewriter();if(window.nova.isDesktop){devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(devTerminalSession&&event.id!==devTerminalSession)return;if(!devTerminalSession)devTerminalSession=event.id;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)})}
+  $('modelSelect').value = model; updateModelLabel(); updateModelDisplay(); loadConversations(); renderProjectList(); updateSiteCodeCount(); renderCodexTeamGrid(true); $('codexSynthesisName').textContent = getModelName(); setWorkspace('chat');renderNovaMemory();renderAutomations();startPromptTypewriter();if(window.nova.isDesktop){devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(devTerminalSession&&event.id!==devTerminalSession)return;if(!devTerminalSession)devTerminalSession=event.id;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)})}
   await initializeFirebaseAuth();
 })();
