@@ -33,9 +33,12 @@ service cloud.firestore {
         allow create: if signedInAs(userId)
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.keys().hasOnly([
-            'ownerUid', 'title', 'updatedAt', 'pinned',
+            'ownerUid', 'title', 'updatedAt', 'pinned', 'projectId',
             'customTitle', 'messageCount', 'serverUpdatedAt'
           ])
+          && (!('projectId' in request.resource.data)
+            || request.resource.data.projectId == null
+            || (request.resource.data.projectId is string && request.resource.data.projectId.size() <= 80))
           && request.resource.data.title is string
           && request.resource.data.title.size() <= 120
           && request.resource.data.updatedAt is number
@@ -48,7 +51,10 @@ service cloud.firestore {
           && request.resource.data.ownerUid == resource.data.ownerUid
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['title', 'updatedAt', 'pinned', 'customTitle', 'messageCount', 'serverUpdatedAt'])
+            .hasOnly(['title', 'updatedAt', 'pinned', 'projectId', 'customTitle', 'messageCount', 'serverUpdatedAt'])
+          && (!('projectId' in request.resource.data)
+            || request.resource.data.projectId == null
+            || (request.resource.data.projectId is string && request.resource.data.projectId.size() <= 80))
           && request.resource.data.title is string
           && request.resource.data.title.size() <= 120
           && request.resource.data.updatedAt is number
@@ -92,6 +98,67 @@ service cloud.firestore {
 
           allow delete: if signedInAs(userId);
         }
+      }
+
+      match /workspaceData/{recordId} {
+        function validWorkspacePayload(type, payload) {
+          return payload is map && (
+            (type == 'memory'
+              && payload.keys().hasOnly(['text', 'pinned', 'createdAt'])
+              && payload.keys().hasAll(['text', 'pinned', 'createdAt'])
+              && payload.text is string && payload.text.size() <= 5000
+              && payload.pinned is bool
+              && payload.createdAt is number)
+            ||
+            (type == 'automation'
+              && payload.keys().hasOnly(['name', 'command', 'createdAt'])
+              && payload.keys().hasAll(['name', 'command', 'createdAt'])
+              && payload.name is string && payload.name.size() <= 80
+              && payload.command is string && payload.command.size() <= 1000
+              && payload.createdAt is number)
+            ||
+            (type == 'agent'
+              && payload.keys().hasOnly(['name', 'role', 'instructions', 'model', 'icon'])
+              && payload.keys().hasAll(['name', 'role', 'instructions', 'model', 'icon'])
+              && payload.name is string && payload.name.size() <= 48
+              && payload.role is string && payload.role.size() <= 90
+              && payload.instructions is string && payload.instructions.size() <= 6000
+              && payload.model is string && payload.model.size() <= 160
+              && payload.icon is string && payload.icon.size() <= 8)
+            ||
+            (type == 'project'
+              && payload.keys().hasOnly(['name', 'createdAt'])
+              && payload.keys().hasAll(['name', 'createdAt'])
+              && payload.name is string && payload.name.size() <= 48
+              && payload.createdAt is number)
+          );
+        }
+
+        function validWorkspaceRecord() {
+          let data = request.resource.data;
+          return data.keys().hasOnly([
+              'ownerUid', 'type', 'itemId', 'payload',
+              'updatedAt', 'deleted', 'serverUpdatedAt'
+            ])
+            && data.keys().hasAll([
+              'ownerUid', 'type', 'itemId', 'payload',
+              'updatedAt', 'deleted', 'serverUpdatedAt'
+            ])
+            && data.ownerUid == request.auth.uid
+            && data.type in ['memory', 'automation', 'agent', 'project']
+            && data.itemId is string
+            && data.itemId.size() <= 80
+            && recordId == data.type + '_' + data.itemId
+            && data.updatedAt is number
+            && data.deleted is bool
+            && data.serverUpdatedAt == request.time
+            && ((data.deleted == true && data.payload == null)
+              || (data.deleted == false && validWorkspacePayload(data.type, data.payload)));
+        }
+
+        allow read: if signedInAs(userId);
+        allow create, update: if signedInAs(userId) && validWorkspaceRecord();
+        allow delete: if signedInAs(userId);
       }
     }
 
