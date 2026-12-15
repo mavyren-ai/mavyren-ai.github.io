@@ -407,7 +407,10 @@ function renderProjectList() {
           if (novaFirebaseUser) writeFirebaseConversation(chat).catch(error => console.warn('[MAVYREN] Chat project update deferred:', error?.message || error));
         }
       });
-      if (activeProjectFilter === project.id) activeProjectFilter = 'all';
+      if (activeProjectFilter === project.id) {
+        activeProjectFilter = 'all';
+        try { localStorage.setItem(NOVA_PROJECTS_KEY + ':active-filter', 'all'); } catch { /* non-critical preference */ }
+      }
       saveConversations();
       saveNovaProjects(loadNovaProjects().filter(item => item.id !== project.id));
       renderHistory($('historySearch')?.value || '');
@@ -2741,7 +2744,19 @@ async function saveNovaGeneratedImage({ prompt, model, size, mime, base64 }) {
       request.onerror = () => reject(request.error || new Error('Не удалось сохранить изображение.'));
     });
     const all = await listNovaGeneratedImages();
-    const excess = all.slice(15);
+    const keep = [];
+    const excess = [];
+    let totalBytes = 0;
+    const maxGalleryBytes = 60 * 1024 * 1024;
+    for (const entry of all) {
+      const entryBytes = Math.ceil(String(entry.base64 || '').length * 0.75);
+      if (keep.length < 12 && totalBytes + entryBytes <= maxGalleryBytes) {
+        keep.push(entry);
+        totalBytes += entryBytes;
+      } else {
+        excess.push(entry);
+      }
+    }
     if (excess.length) {
       await new Promise((resolve, reject) => {
         const tx = db.transaction('images', 'readwrite');
