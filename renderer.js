@@ -2237,6 +2237,22 @@ function novaCalculate(expression){
 }
 function tryLocalNovaTool(input){
  const text=String(input||'').trim();
+ const rememberMatch = text.match(/^(?:запомни|сохрани в память|добавь в память)\\s*[:—-]?\\s*(.{3,1000})$/i);
+ if (rememberMatch) {
+  const noteText = rememberMatch[1].trim();
+  if (/(пароль|password|api[ _-]?key|secret|секрет|токен|private[ _-]?key|приватн.*ключ|паспорт|номер банковской карты|cvv|cvc|медицин|диагноз|лекарств|точн.*адрес|домашн.*адрес|номер телефона)/i.test(noteText)) {
+   return 'Не сохраняю пароли, ключи, платёжные данные, медицинские сведения и другие секретные или чувствительные данные. Запомни только безопасную информацию о проекте или предпочтениях.';
+  }
+  const all = loadNovaMemory();
+  const normalized = noteText.toLocaleLowerCase('ru-RU');
+  const existing = all.find(item => String(item.text || '').trim().toLocaleLowerCase('ru-RU') === normalized);
+  if (!existing) all.push({ id:newId(), text:noteText, pinned:true, createdAt:Date.now(), updatedAt:Date.now() });
+  else { existing.pinned = true; existing.updatedAt = Date.now(); }
+  saveNovaMemory(all);
+  return existing
+    ? 'Эта заметка уже была в памяти MAVYREN — закрепил её.'
+    : 'Сохранил заметку в памяти MAVYREN и закрепил её. Ты можешь посмотреть или удалить её в разделе «Инструменты» → «Долговременная память».';
+ }
  if(/^(?:что ты помнишь|что помнишь|вспомни|найди в памяти|поищи в памяти|remember)(?:\\s|$|[?!.,])/i.test(text)){
   const found=selectRelevantNovaMemory([{role:'user',content:text}],5);
   return found.length?'Нашёл в локальной памяти MAVYREN:\\n'+found.map((x,i)=>(i+1)+'. '+x.text).join('\\n'):'Подходящих заметок в локальной памяти пока нет.';
@@ -3504,6 +3520,17 @@ function renderMobileSectionMenu() {
     $('modelPickerButton')?.click();
   });
   menu.appendChild(modelButton);
+
+  const autoModelButton = document.createElement('button');
+  autoModelButton.type = 'button';
+  autoModelButton.className = 'mobile-section-item' + (autoModelEnabled ? ' active' : '');
+  autoModelButton.setAttribute('role', 'menuitem');
+  autoModelButton.textContent = autoModelEnabled ? 'Автовыбор модели · включён' : 'Включить автовыбор модели';
+  autoModelButton.addEventListener('click', () => {
+    setAutoModelEnabled(!autoModelEnabled);
+    closeMobileSections();
+  });
+  menu.appendChild(autoModelButton);
 
   const sections = [
     ['navChat', 'Чат'],
