@@ -322,12 +322,11 @@ function loadConversations() {
 function sortChats(a, b) { return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt || 0) - (a.updatedAt || 0); }
 
 function loadNovaProjects() {
-  const projects = safeParse(localStorage.getItem(NOVA_PROJECTS_KEY), []);
-  return Array.isArray(projects) ? projects.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string') : [];
+  return getWorkspaceItems('project').filter(x => typeof x.name === 'string');
 }
 function saveNovaProjects(projects) {
-  const normalized = projects.slice(0, 60).map(item => ({ ...item, updatedAt: Number(item.updatedAt || Date.now()) }));
-  localStorage.setItem(NOVA_PROJECTS_KEY, JSON.stringify(normalized));
+  const normalized = projects.slice(0, 60).map(item => ({ ...item, createdAt:Number(item.createdAt || Date.now()), updatedAt:Date.now() }));
+  setWorkspaceItems('project', normalized);
   renderProjectList();
   syncNovaWorkspaceData().catch(error => console.warn('[MAVYREN] Project cloud sync deferred:', error?.message || error));
 }
@@ -379,6 +378,7 @@ function renderProjectList() {
     remove.addEventListener('click', event => {
       event.stopPropagation();
       if (!confirm('Удалить проект «' + project.name + '»? Диалоги останутся в истории.')) return;
+      markWorkspaceItemDeleted('project', project);
       conversations.forEach(chat => {
         if (chat.projectId === project.id) {
           chat.projectId = null;
@@ -983,6 +983,7 @@ async function exchangeFirebaseSession(user, requestedNickname = '') {
   try { await syncFirebaseConversations(); } catch (syncError) {
     console.warn('[MAVYREN] Firestore chat sync is waiting for published rules:', syncError?.message || syncError);
   }
+  syncNovaWorkspaceData().catch(syncError => console.warn('[MAVYREN] Workspace cloud sync is waiting for published rules:', syncError?.message || syncError));
   updateAuthUI(authSession);
   closeSettings();
   showToast('Вход через Firebase выполнен');
@@ -1123,6 +1124,7 @@ async function restoreFirebaseSession(user) {
     syncFirebaseConversations().catch(error => {
       console.warn('[MAVYREN] Background chat restore deferred:', error?.message || error);
     });
+    syncNovaWorkspaceData().catch(error => console.warn('[MAVYREN] Background workspace restore deferred:', error?.message || error));
     return authSession || existingSession;
   }
 
@@ -1688,12 +1690,13 @@ function setWorkspace(name) {
 }
 function localRead(k,d){try{return JSON.parse(localStorage.getItem(k)||'null')??d}catch{return d}}
 function localSave(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{showToast('Не удалось сохранить настройки','error');return false}}
-function customAgentList(){return localRead(NOVA_CUSTOM_AGENTS_KEY,[])}
+function customAgentList(){return getWorkspaceItems('agent')}
+function saveCustomAgentList(items){const normalized=items.slice(-30).map(item=>({...item,updatedAt:Date.now()}));setWorkspaceItems('agent',normalized);if(activeWorkspace==='agents')renderAgentWorkspace();syncNovaWorkspaceData().catch(error=>console.warn('[MAVYREN] Agent sync deferred:',error?.message||error))}
 function pluginSet(){return new Set(localRead(NOVA_ENABLED_PLUGINS_KEY,NOVA_PLUGIN_CATALOG.filter(p=>!p.external).map(p=>p.id)))}
-function renderAgentWorkspace(){const a=$('agentPresetGrid'),b=$('customAgentGrid');a.replaceChildren();b.replaceChildren();const draw=(x,custom)=>{const card=document.createElement('article');card.className='agent-profile-card';const title=document.createElement('h3');title.textContent=(x.icon||'✳')+'  '+x.name;const role=document.createElement('p');role.textContent=x.role;const use=document.createElement('button');use.className='dev-primary';use.textContent=activeAgentProfile?.id===x.id?'Активен ✓':'Использовать агента';use.addEventListener('click',()=>{activeAgentProfile={...x};if(MODEL_GUIDE.some(m=>m.id===x.model))selectModel(x.model);setWorkspace('chat');showToast('Агент «'+x.name+'» активирован')});card.append(title,role,use);if(custom){const del=document.createElement('button');del.className='agent-delete';del.textContent='Удалить';del.onclick=()=>{if(confirm('Удалить агента?')){localSave(NOVA_CUSTOM_AGENTS_KEY,customAgentList().filter(y=>y.id!==x.id));if(activeAgentProfile?.id===x.id)activeAgentProfile=null;renderAgentWorkspace()}};card.append(del)}return card};NOVA_AGENT_PRESETS.forEach(x=>a.append(draw(x,false)));const mine=customAgentList();if(!mine.length){const empty=document.createElement('div');empty.className='extension-empty';empty.textContent='Создай своего первого агента.';b.append(empty)}else mine.forEach(x=>b.append(draw(x,true)))}
+function renderAgentWorkspace(){const a=$('agentPresetGrid'),b=$('customAgentGrid');a.replaceChildren();b.replaceChildren();const draw=(x,custom)=>{const card=document.createElement('article');card.className='agent-profile-card';const title=document.createElement('h3');title.textContent=(x.icon||'✳')+'  '+x.name;const role=document.createElement('p');role.textContent=x.role;const use=document.createElement('button');use.className='dev-primary';use.textContent=activeAgentProfile?.id===x.id?'Активен ✓':'Использовать агента';use.addEventListener('click',()=>{activeAgentProfile={...x};if(MODEL_GUIDE.some(m=>m.id===x.model))selectModel(x.model);setWorkspace('chat');showToast('Агент «'+x.name+'» активирован')});card.append(title,role,use);if(custom){const del=document.createElement('button');del.className='agent-delete';del.textContent='Удалить';del.onclick=()=>{if(confirm('Удалить агента?')){markWorkspaceItemDeleted('agent',x);saveCustomAgentList(customAgentList().filter(y=>y.id!==x.id));if(activeAgentProfile?.id===x.id)activeAgentProfile=null;renderAgentWorkspace()}};card.append(del)}return card};NOVA_AGENT_PRESETS.forEach(x=>a.append(draw(x,false)));const mine=customAgentList();if(!mine.length){const empty=document.createElement('div');empty.className='extension-empty';empty.textContent='Создай своего первого агента.';b.append(empty)}else mine.forEach(x=>b.append(draw(x,true)))}
 function openAgentModal(){const s=$('agentModel');s.replaceChildren();MODEL_GUIDE.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;s.append(o)});s.value=model;$('agentCreateModal').classList.add('show');$('agentCreateModal').setAttribute('aria-hidden','false')}
 function closeAgentModal(){$('agentCreateModal').classList.remove('show');$('agentCreateModal').setAttribute('aria-hidden','true')}
-function saveAgentProfile(){const name=$('agentName').value.trim(),role=$('agentRole').value.trim(),instructions=$('agentInstructions').value.trim();if(name.length<2||role.length<3||instructions.length<12){$('agentCreateStatus').textContent='Заполни имя, специализацию и инструкции (от 12 символов).';return}const list=customAgentList();if(list.length>=30){$('agentCreateStatus').textContent='Максимум 30 собственных агентов.';return}list.push({id:newId(),name,role,instructions,model:$('agentModel').value,icon:'✳'});if(localSave(NOVA_CUSTOM_AGENTS_KEY,list)){closeAgentModal();renderAgentWorkspace();showToast('Агент создан')}}
+function saveAgentProfile(){const name=$('agentName').value.trim(),role=$('agentRole').value.trim(),instructions=$('agentInstructions').value.trim();if(name.length<2||role.length<3||instructions.length<12){$('agentCreateStatus').textContent='Заполни имя, специализацию и инструкции (от 12 символов).';return}const list=customAgentList();if(list.length>=30){$('agentCreateStatus').textContent='Максимум 30 собственных агентов.';return}list.push({id:newId(),name,role,instructions,model:$('agentModel').value,icon:'✳',createdAt:Date.now(),updatedAt:Date.now()});saveCustomAgentList(list);closeAgentModal();renderAgentWorkspace();showToast('Агент создан')}
 function renderPluginWorkspace(){const grid=$('pluginGrid'),enabled=pluginSet();grid.replaceChildren();$('pluginEnabledCount').textContent=NOVA_PLUGIN_CATALOG.filter(p=>!p.external&&enabled.has(p.id)).length+' избранных инструментов';document.querySelectorAll('[data-plugin-filter]').forEach(b=>b.classList.toggle('active',b.dataset.pluginFilter===currentPluginFilter));NOVA_PLUGIN_CATALOG.filter(p=>currentPluginFilter==='all'||(currentPluginFilter==='external'?p.external:!p.external)).forEach(p=>{const card=document.createElement('article');card.className='plugin-card';const title=document.createElement('h3');title.textContent=p.icon+'  '+p.name;const desc=document.createElement('p');desc.textContent=p.description;card.append(title,desc);if(p.external){const note=document.createElement('small');note.textContent='Не подключён — требуется интеграция';card.append(note)}else{const label=document.createElement('label');label.className='plugin-toggle-label';const check=document.createElement('input');check.type='checkbox';check.checked=enabled.has(p.id);check.onchange=()=>{const next=pluginSet();check.checked?next.add(p.id):next.delete(p.id);localSave(NOVA_ENABLED_PLUGINS_KEY,[...next]);renderPluginWorkspace()};label.append(check,document.createTextNode(' В избранном'));const open=document.createElement('button');open.className='plugin-open';open.textContent='Открыть ↗';open.disabled=!enabled.has(p.id);open.onclick=()=>{setWorkspace(p.workspace);if(p.target)$(p.target)?.scrollIntoView({behavior:'smooth',block:'center'})};card.append(label,open)}grid.append(card)})}
 
 
@@ -3377,6 +3380,7 @@ document.addEventListener('keydown', e => {
   const savedModel = localStorage.getItem(MODEL_KEY) || localStorage.getItem('nova-model-v3') || localStorage.getItem('nova-model');
   if (savedModel && [...$('modelSelect').options].some(o => o.value === savedModel)) model = savedModel;
   autoModelEnabled = localStorage.getItem(NOVA_MODEL_AUTO_KEY) === 'true';
+  activeProjectFilter = localStorage.getItem(NOVA_PROJECTS_KEY + ':active-filter') || 'all';
   const startup = $('novaStartupScreen');
   if (startup) startup.addEventListener('animationend', event => { if (event.target === startup) startup.remove(); }, { once: true });
   $('modelSelect').value = model; updateModelLabel(); updateModelDisplay(); loadConversations(); renderProjectList(); updateSiteCodeCount(); renderCodexTeamGrid(true); $('codexSynthesisName').textContent = getModelName(); setWorkspace('chat');renderNovaMemory();renderAutomations();startPromptTypewriter();if(window.nova.isDesktop){devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(devTerminalSession&&event.id!==devTerminalSession)return;if(!devTerminalSession)devTerminalSession=event.id;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)})}
