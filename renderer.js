@@ -80,6 +80,8 @@ let devTerminalUnsubscribe = null;
 let analysisFiles = [];
 let imageGenerationData = null;
 let lastAssistantAnswer = '';
+let lastResearchReport = '';
+let lastModelComparisonResults = [];
 const LEGACY_STORAGE_KEYS = ['nova-conversations-v3'];
 const MODEL_KEY = 'nova-model-v4';
 const NOVA_REASONING_LEVEL_KEY = 'nova-reasoning-level-v1';
@@ -2423,9 +2425,82 @@ async function openDevFile(relativePath){try{const file=await window.nova.readPr
 async function saveDevFile(){if(!devActiveFile)return;try{const result=await window.nova.saveProjectFile({relativePath:devActiveFile,content:$('devEditor').value});$('devFileStatus').textContent='Сохранено · '+result.size.toLocaleString('ru-RU')+' байт';showToast('Файл сохранён');await refreshDevFiles()}catch(e){showToast(e.message||'Не удалось сохранить файл','error')}}
 function appendTerminal(value,kind='stdout'){const line=document.createElement('div');line.className='dev-terminal-line '+(kind==='stderr'?'stderr':kind==='muted'?'muted':kind==='command'?'command':'');line.textContent=value;$('devTerminalOutput').append(line);$('devTerminalOutput').scrollTop=$('devTerminalOutput').scrollHeight}
 async function runTerminalCommand(){const command=$('devTerminalCommand').value.trim();if(!command||!devProject)return;if(devTerminalSession)return showToast('Сначала дождись завершения команды или нажми «Стоп».','error');appendTerminal('PS> '+command,'command');$('devTerminalCommand').value='';try{const session=await window.nova.runTerminal(command);devTerminalSession=session.id;$('devTerminalStop').disabled=false;if(!devTerminalUnsubscribe)devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(!devTerminalSession||event.id!==devTerminalSession)return;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)});const attached=await window.nova.attachTerminal(session.id);if(!attached)throw new Error('Не удалось подключиться к выводу терминала. Запусти команду повторно.')}catch(e){devTerminalSession=null;$('devTerminalStop').disabled=true;appendTerminal(e.message||'Ошибка запуска','stderr')}}
-async function runResearch(){const input=$('researchPrompt').value.trim();if(!input)return showToast('Введи тему исследования','error');$('researchRun').disabled=true;$('researchRun').textContent='Исследую…';$('researchResult').hidden=false;$('researchResult').textContent='Собираю источники и готовлю отчёт…';try{const token=await getAccessToken();if(!token)return;const {data,error}=await supabaseClient.functions.invoke('nova-tools',{body:{action:'research',input,research_effort:$('researchEffort').value}});if(error)throw new Error(data?.error||error.message||'Ошибка исследования');const result=data.content+'\n\n## Источники\n'+data.sources.map((s,i)=>'['+(i+1)+'] '+(s.title||s.url)+' — '+s.url).join('\n');$('researchResult').innerHTML=formatText(result).html+'<div class="tool-sources">'+data.sources.map((s,i)=>{const href=safeHttpUrl(s.url);const title=escapeHtml(s.title||s.url||'Источник');return href?'<p><a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer">['+(i+1)+'] '+title+'</a></p>':'<p>['+(i+1)+'] '+title+'</p>'}).join('')+'</div>';lastAssistantAnswer=result}catch(e){$('researchResult').textContent=e.message||'Исследование не удалось'}finally{$('researchRun').disabled=false;$('researchRun').textContent='Начать исследование ↗'}}
+async function runResearch() {
+  const input = $('researchPrompt').value.trim();
+  if (!input) return showToast('Введи тему исследования', 'error');
+  $('researchRun').disabled = true;
+  $('researchExport').disabled = true;
+  $('researchRun').textContent = 'Исследую…';
+  $('researchResult').hidden = false;
+  $('researchResult').textContent = 'Собираю источники и готовлю отчёт…';
+  try {
+    const token = await getAccessToken();
+    if (!token) return;
+    const { data, error } = await supabaseClient.functions.invoke('nova-tools', {
+      body:{ action:'research', input, research_effort:$('researchEffort').value }
+    });
+    if (error) throw new Error(data?.error || error.message || 'Ошибка исследования');
+    if (!data || typeof data.content !== 'string' || !Array.isArray(data.sources)) {
+      throw new Error('Сервис исследования вернул неполный отчёт.');
+    }
+    const sourceList = data.sources.map((source,index) => '['+(index+1)+'] '+String(source.title || source.url || 'Источник')+' — '+String(source.url || '')).join('\n');
+    const result = data.content + (sourceList ? '\n\n## Источники\n'+sourceList : '');
+    lastResearchReport = result;
+    lastAssistantAnswer = result;
+    $('researchResult').innerHTML = formatText(result).html + '<div class="tool-sources">' + data.sources.map((source,index) => {
+      const href = safeHttpUrl(source.url);
+      const title = escapeHtml(source.title || source.url || 'Источник');
+      return href ? '<p><a href="'+escapeHtml(href)+'" target="_blank" rel="noopener noreferrer">['+(index+1)+'] '+title+'</a></p>' : '<p>['+(index+1)+'] '+title+'</p>';
+    }).join('') + '</div>';
+    $('researchExport').disabled = false;
+    showToast('Исследование завершено');
+  } catch (error) {
+    $('researchResult').textContent = error?.message || 'Исследование не удалось';
+    showToast(error?.message || 'Исследование не удалось', 'error');
+  } finally {
+    $('researchRun').disabled = false;
+    $('researchRun').textContent = 'Начать исследование ↗';
+  }
+}
 function renderCompareCard(item){const card=document.createElement('article');card.className='compare-card';const head=document.createElement('header');const name=document.createElement('span');name.textContent=item.name;const meta=document.createElement('small');meta.textContent=item.status==='ok'?item.ms+' мс':'Ошибка';head.append(name,meta);const body=document.createElement('p');body.textContent=item.answer||item.error;card.append(head,body);return card}
-async function runModelComparison(){const prompt=$('comparePrompt').value.trim();if(!prompt)return showToast('Введи тестовое задание','error');if(!confirm('Запустить до 24 запросов к моделям? Это может расходовать квоты моделей.'))return;busy=true;$('compareRun').disabled=true;const host=$('compareResults');host.innerHTML='';const results=[];const queue=[...MODEL_GUIDE];let finished=0;$('compareProgress').textContent='0 / 24 завершено';const workers=Array.from({length:4},async()=>{while(queue.length){const item=queue.shift();const start=performance.now();try{const answer=await invokeNovaModel(item.id,[systemPrompt,{role:'user',content:prompt}]);results.push({id:item.id,name:item.name,status:'ok',ms:Math.round(performance.now()-start),answer})}catch(e){results.push({id:item.id,name:item.name,status:'error',ms:Math.round(performance.now()-start),error:e.message||'Недоступна'})}finished++;$('compareProgress').textContent=finished+' / 24 завершено';host.replaceChildren(...results.sort((a,b)=>MODEL_GUIDE.findIndex(x=>x.id===a.id)-MODEL_GUIDE.findIndex(x=>x.id===b.id)).map(renderCompareCard))}});try{await Promise.all(workers)}finally{busy=false;$('compareRun').disabled=false;$('compareProgress').textContent=results.filter(x=>x.status==='ok').length+' успешно · '+results.filter(x=>x.status!=='ok').length+' ошибок'}}
+async function runModelComparison() {
+  const prompt = $('comparePrompt').value.trim();
+  if (!prompt) return showToast('Введи тестовое задание', 'error');
+  if (!confirm('Запустить до 24 запросов к моделям? Это может расходовать квоты моделей.')) return;
+  busy = true;
+  $('compareRun').disabled = true;
+  $('compareExport').disabled = true;
+  const host = $('compareResults');
+  host.replaceChildren();
+  const results = [];
+  const queue = [...MODEL_GUIDE];
+  let finished = 0;
+  $('compareProgress').textContent = '0 / 24 завершено';
+  const workers = Array.from({ length:4 }, async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      const started = performance.now();
+      try {
+        const answer = await invokeNovaModel(item.id, [systemPrompt,{role:'user',content:prompt}]);
+        results.push({ id:item.id, name:item.name, status:'ok', ms:Math.round(performance.now()-started), answer });
+      } catch (error) {
+        results.push({ id:item.id, name:item.name, status:'error', ms:Math.round(performance.now()-started), error:String(error?.message || 'Недоступна').slice(0,1000) });
+      }
+      finished++;
+      $('compareProgress').textContent = finished + ' / 24 завершено';
+      host.replaceChildren(...results.sort((a,b) => MODEL_GUIDE.findIndex(x=>x.id===a.id)-MODEL_GUIDE.findIndex(x=>x.id===b.id)).map(renderCompareCard));
+    }
+  });
+  try {
+    await Promise.all(workers);
+    lastModelComparisonResults = results.slice().sort((a,b) => MODEL_GUIDE.findIndex(x=>x.id===a.id)-MODEL_GUIDE.findIndex(x=>x.id===b.id));
+    $('compareExport').disabled = !lastModelComparisonResults.length;
+  } finally {
+    busy = false;
+    $('compareRun').disabled = false;
+    $('compareProgress').textContent = results.filter(x=>x.status==='ok').length + ' успешно · ' + results.filter(x=>x.status!=='ok').length + ' ошибок';
+  }
+}
 function renderAnalysisFileList(){const host=$('analysisFileList');host.innerHTML='';analysisFiles.forEach((f,i)=>{const row=document.createElement('div');row.className='memory-entry';const span=document.createElement('span');span.textContent=f.name+' · '+Math.round(f.size/1024)+' КБ';const del=document.createElement('button');del.textContent='×';del.onclick=()=>{analysisFiles.splice(i,1);renderAnalysisFileList()};row.append(span,del);host.append(row)})}
 const NOVA_LAZY_SCRIPT_PROMISES = new Map();
 function loadNovaExternalScript(src, globalName) {
@@ -3010,6 +3085,30 @@ $('devTerminalStop').addEventListener('click',()=>{if(devTerminalSession)window.
 $('devClearTerminal').addEventListener('click',()=>$('devTerminalOutput').replaceChildren());
 $('researchRun').addEventListener('click',runResearch);
 $('compareRun').addEventListener('click',runModelComparison);
+$('researchExport')?.addEventListener('click',()=>{
+  if (!lastResearchReport) return showToast('Сначала выполни исследование','error');
+  window.nova.saveFile({name:'mavyren-research-report.md',content:lastResearchReport});
+  showToast('Отчёт исследования сохранён');
+});
+$('compareExport')?.addEventListener('click',()=>{
+  if (!lastModelComparisonResults.length) return showToast('Сначала сравни модели','error');
+  const content = '# MAVYREN AI — сравнение моделей\n\nЗапрос: ' + $('comparePrompt').value.trim() + '\n\n' +
+    lastModelComparisonResults.map(item=>'## '+item.name+' · '+item.ms+' мс\n\n'+(item.status==='ok'?item.answer:'Ошибка: '+item.error)).join('\n\n---\n\n');
+  window.nova.saveFile({name:'mavyren-model-comparison.md',content});
+  showToast('Сравнение моделей сохранено');
+});
+$('workspaceSyncButton')?.addEventListener('click',async()=>{
+  const button=$('workspaceSyncButton');
+  button.disabled=true;
+  button.textContent='Синхронизация…';
+  try {
+    const ok=await syncNovaWorkspaceData();
+    showToast(ok?'Рабочие данные синхронизированы':'Синхронизация недоступна: войди в аккаунт и опубликуй правила Firebase',ok?'success':'error');
+  } finally {
+    button.disabled=false;
+    button.textContent='Синхронизировать';
+  }
+});
 $('memorySave').addEventListener('click',()=>{const textValue=$('memoryInput').value.trim();if(!textValue)return;const all=loadNovaMemory();all.push({id:newId(),text:textValue,createdAt:Date.now()});saveNovaMemory(all);$('memoryInput').value='';showToast('Заметка сохранена')});
 $('memoryClear').addEventListener('click',()=>{if(confirm('Очистить все заметки долговременной памяти?'))saveNovaMemory([])});
 $('analysisFiles').addEventListener('change',e=>{readAnalysisFiles(e.target.files);e.target.value=''});
