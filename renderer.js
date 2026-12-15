@@ -2416,7 +2416,6 @@ function renderAutomations(){
     row.append(span,run,del);host.append(row);
   });
 }
-)}
 function renderDevFiles(){const host=$('devFileTree');host.innerHTML='';$('devFileCount').textContent=String(devFiles.filter(x=>x.type==='file').length);const dirs=devFiles.filter(x=>x.type==='directory');const files=devFiles.filter(x=>x.type==='file');[...dirs,...files].forEach(item=>{const btn=document.createElement('button');btn.className='dev-file-entry '+item.type+(item.path===devActiveFile?' active':'');btn.textContent=(item.type==='directory'?'▸ ':'')+(item.type==='file'?'▤ ':'')+item.path;btn.title=item.path;if(item.type==='file')btn.onclick=()=>openDevFile(item.path);host.append(btn)});if(!devFiles.length)host.innerHTML='<div class="dev-empty">В папке пока нет файлов.</div>'}
 async function openDevProject(){if(!window.nova.isDesktop){showToast('Редактор файлов и терминал доступны в Windows-приложении MAVYREN AI.','error');return}try{const project=await window.nova.openProject();if(!project)return;devProject=project;devFiles=project.files||[];devActiveFile=null;$('devProjectName').textContent=project.name;$('devProjectPath').textContent=project.path;renderDevFiles();$('devTerminalCommand').disabled=false;$('devTerminalRun').disabled=false;appendTerminal('Проект открыт: '+project.path,'muted')}catch(e){showToast(e.message||'Не удалось открыть проект','error')}}
 async function refreshDevFiles(){if(!devProject)return;try{devFiles=await window.nova.listProjectFiles();renderDevFiles()}catch(e){showToast(e.message||'Не удалось обновить список','error')}}
