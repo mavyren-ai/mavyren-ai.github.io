@@ -153,7 +153,7 @@ jobs:
 
           const requiredIds = [
             'brandHomeLink','voiceBtn','voiceDictationModal','voiceDictationStatus',
-            'projectCreateButton','projectList','modelAutoToggle','workspaceSyncStatus','imageGallery','imageGalleryRefresh',
+            'projectCreateButton','projectList','modelAutoToggle','workspaceSyncStatus','workspaceSyncButton','imageGallery','imageGalleryRefresh','researchExport','compareExport',
             'voiceTranscript','voiceCancel','voiceClose','voiceSend',
             'novaStartupScreen','navContacts','contactsWorkspace',
             'novaQuotaCard','novaQuotaDetails','novaQuotaLimitDetail',
