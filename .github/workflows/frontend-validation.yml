@@ -45,6 +45,7 @@ jobs:
           const css = fs.readFileSync('styles.css', 'utf8');
           const supportJs = fs.readFileSync('support.js', 'utf8');
           const privacyPolicy = fs.readFileSync('privacy-policy.html', 'utf8');
+          const firestoreRules = fs.readFileSync('firestore.rules', 'utf8');
           const authBridge = fs.readFileSync('supabase/functions/nova-auth-bridge/index.ts', 'utf8');
           const adminFunction = fs.readFileSync('supabase/functions/nova-admin/index.ts', 'utf8');
           const mainProcess = fs.readFileSync('main.js', 'utf8');
@@ -152,6 +153,7 @@ jobs:
 
           const requiredIds = [
             'brandHomeLink','voiceBtn','voiceDictationModal','voiceDictationStatus',
+            'projectCreateButton','projectList','modelAutoToggle','workspaceSyncStatus','imageGallery','imageGalleryRefresh',
             'voiceTranscript','voiceCancel','voiceClose','voiceSend',
             'novaStartupScreen','navContacts','contactsWorkspace',
             'novaQuotaCard','novaQuotaDetails','novaQuotaLimitDetail',
@@ -179,10 +181,23 @@ jobs:
             throw new Error('Discord community link must remain and the public Telegram channel link must be absent');
           }
 
-          for (const oldTab of ['navDeveloper','navResearch','navCompare','navTools']) {
-            if (!new RegExp('id="' + oldTab + '"[^>]*hidden').test(html)) {
-              throw new Error('Obsolete workspace tab is still visible: ' + oldTab);
+          for (const activeTab of ['navDeveloper','navResearch','navCompare','navTools']) {
+            const tag = html.match(new RegExp('<button id="' + activeTab + '"[^>]*>'));
+            if (!tag || /\\shidden(?:\\s|>)/.test(tag[0])) {
+              throw new Error('MAVYREN 3.0 workspace tab is missing or hidden: ' + activeTab);
             }
+          }
+          if (!js.includes('function chooseNovaModelForPrompt') ||
+              !js.includes('setAutoModelEnabled') ||
+              !js.includes('collection(\\'workspaceData\\')') ||
+              !js.includes('function renderImageGallery') ||
+              !js.includes('function saveNovaGeneratedImage') ||
+              !js.includes('const rememberMatch') ||
+              !firestoreRules.includes('match /workspaceData/{recordId}') ||
+              !firestoreRules.includes('validWorkspaceRecord') ||
+              !firestoreRules.includes("data.type in ['memory', 'automation', 'agent', 'project']") ||
+              !firestoreRules.includes("'projectId'")) {
+            throw new Error('MAVYREN 3.0 auto routing, image gallery, memory, projects or Firestore owner rules are incomplete.');
           }
 
           if (!js.includes('async function restoreFirebaseSession') ||
