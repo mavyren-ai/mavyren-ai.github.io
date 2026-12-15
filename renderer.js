@@ -320,6 +320,122 @@ function loadConversations() {
   renderHistory();
 }
 function sortChats(a, b) { return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt || 0) - (a.updatedAt || 0); }
+
+function loadNovaProjects() {
+  const projects = safeParse(localStorage.getItem(NOVA_PROJECTS_KEY), []);
+  return Array.isArray(projects) ? projects.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string') : [];
+}
+function saveNovaProjects(projects) {
+  const normalized = projects.slice(0, 60).map(item => ({ ...item, updatedAt: Number(item.updatedAt || Date.now()) }));
+  localStorage.setItem(NOVA_PROJECTS_KEY, JSON.stringify(normalized));
+  renderProjectList();
+  syncNovaWorkspaceData().catch(error => console.warn('[MAVYREN] Project cloud sync deferred:', error?.message || error));
+}
+function renderProjectList() {
+  const host = $('projectList');
+  if (!host) return;
+  host.replaceChildren();
+  const projects = loadNovaProjects();
+  const drawFilter = (id, name, count) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'project-filter' + (activeProjectFilter === id ? ' active' : '');
+    const label = document.createElement('span');
+    label.textContent = name;
+    const tally = document.createElement('small');
+    tally.textContent = String(count);
+    button.append(label, tally);
+    button.addEventListener('click', () => {
+      activeProjectFilter = id;
+      try { localStorage.setItem(NOVA_PROJECTS_KEY + ':active-filter', id); } catch { /* non-critical preference */ }
+      renderHistory($('historySearch')?.value || '');
+    });
+    host.append(button);
+  };
+  drawFilter('all', 'Все диалоги', conversations.length);
+  for (const project of projects) {
+    const count = conversations.filter(chat => chat.projectId === project.id).length;
+    const row = document.createElement('div');
+    row.className = 'project-filter-row';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'project-filter' + (activeProjectFilter === project.id ? ' active' : '');
+    const label = document.createElement('span');
+    label.textContent = '▱  ' + project.name;
+    const tally = document.createElement('small');
+    tally.textContent = String(count);
+    button.append(label, tally);
+    button.addEventListener('click', () => {
+      activeProjectFilter = project.id;
+      try { localStorage.setItem(NOVA_PROJECTS_KEY + ':active-filter', project.id); } catch { /* non-critical preference */ }
+      renderHistory($('historySearch')?.value || '');
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'project-delete';
+    remove.textContent = '×';
+    remove.title = 'Удалить проект (диалоги останутся в истории)';
+    remove.setAttribute('aria-label', 'Удалить проект ' + project.name);
+    remove.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!confirm('Удалить проект «' + project.name + '»? Диалоги останутся в истории.')) return;
+      conversations.forEach(chat => {
+        if (chat.projectId === project.id) {
+          chat.projectId = null;
+          chat.updatedAt = Date.now();
+          if (novaFirebaseUser) writeFirebaseConversation(chat).catch(error => console.warn('[MAVYREN] Chat project update deferred:', error?.message || error));
+        }
+      });
+      if (activeProjectFilter === project.id) activeProjectFilter = 'all';
+      saveConversations();
+      saveNovaProjects(loadNovaProjects().filter(item => item.id !== project.id));
+      renderHistory($('historySearch')?.value || '');
+    });
+    row.append(button, remove);
+    host.append(row);
+  }
+}
+function createNovaProject() {
+  const raw = prompt('Название нового проекта MAVYREN:', '');
+  if (raw === null) return;
+  const name = raw.trim().replace(/\s+/g, ' ').slice(0, 48);
+  if (name.length < 2) return showToast('Название проекта должно содержать хотя бы 2 символа.', 'error');
+  const projects = loadNovaProjects();
+  if (projects.some(project => project.name.toLocaleLowerCase('ru') === name.toLocaleLowerCase('ru'))) {
+    return showToast('Проект с таким названием уже существует.', 'error');
+  }
+  const project = { id: newId(), name, createdAt: Date.now(), updatedAt: Date.now() };
+  saveNovaProjects([...projects, project]);
+  activeProjectFilter = project.id;
+  renderHistory($('historySearch')?.value || '');
+  showToast('Проект «' + name + '» создан');
+}
+function assignChatToProject(chat) {
+  if (!chat?.id) return;
+  const projects = loadNovaProjects();
+  const currentName = projects.find(project => project.id === chat.projectId)?.name || '';
+  const choices = projects.map(project => project.name).join(', ');
+  const raw = prompt('Введи название проекта для этого диалога. Оставь поле пустым, чтобы убрать из проекта.' + (choices ? '\n\nСуществующие проекты: ' + choices : ''), currentName);
+  if (raw === null) return;
+  const name = raw.trim().replace(/\s+/g, ' ').slice(0, 48);
+  if (!name) {
+    chat.projectId = null;
+  } else {
+    let project = projects.find(item => item.name.toLocaleLowerCase('ru') === name.toLocaleLowerCase('ru'));
+    if (!project) {
+      project = { id: newId(), name, createdAt: Date.now(), updatedAt: Date.now() };
+      projects.push(project);
+      saveNovaProjects(projects);
+    }
+    chat.projectId = project.id;
+    activeProjectFilter = project.id;
+  }
+  chat.updatedAt = Date.now();
+  saveConversations();
+  if (novaFirebaseUser) writeFirebaseConversation(chat).catch(error => console.warn('[MAVYREN] Chat project assignment deferred:', error?.message || error));
+  renderHistory($('historySearch')?.value || '');
+  showToast(name ? 'Диалог перемещён в проект «' + name + '»' : 'Диалог убран из проекта');
+}
 function getConversationScopeKey(uid) { return `${STORAGE_KEY}:user:${encodeURIComponent(String(uid))}`; }
 function activateConversationScope(uid, email = '') {
   const scope = String(uid || '').trim();
