@@ -189,7 +189,7 @@ jobs:
           }
           if (!js.includes('function chooseNovaModelForPrompt') ||
               !js.includes('setAutoModelEnabled') ||
-              !js.includes('collection(\\'workspaceData\\')') ||
+              !js.includes("collection('workspaceData')") ||
               !js.includes('function renderImageGallery') ||
               !js.includes('function saveNovaGeneratedImage') ||
               !js.includes('const rememberMatch') ||
