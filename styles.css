@@ -3243,3 +3243,16 @@ html[data-theme="dark"] .model-auto-toggle[aria-pressed="true"]{background:linea
 html[data-theme="dark"] .workspace-sync-status{background:#1b2821;border-color:#35483b;color:#9eb4a4}
 html[data-theme="dark"] .workspace-sync-status.is-synced{background:#1d3828;border-color:#38684a;color:#aee7bd}
 html[data-theme="dark"] .workspace-sync-status.is-warning{background:#3a2f1e;border-color:#6f552c;color:#f1d39c}
+
+
+/* MAVYREN 3.0 project-row controls */
+.project-filter-row{display:flex;align-items:center;gap:3px;min-width:0}
+.project-filter-row>.project-filter{flex:1;min-width:0}
+.project-delete{
+  width:22px;height:24px;flex:0 0 22px;display:grid;place-items:center;
+  border:1px solid transparent;border-radius:6px;background:transparent;
+  color:var(--subtle,#9aa79e);font-size:13px;cursor:pointer;opacity:.7;
+}
+.project-delete:hover{opacity:1;border-color:#efd1d1;background:#fff2f2;color:#b24b54}
+html[data-theme="dark"] .project-delete{color:#81978a}
+html[data-theme="dark"] .project-delete:hover{border-color:#714448;background:#382326;color:#f0a8ae}
