@@ -2233,12 +2233,153 @@ function tryLocalNovaTool(input){
  return 'Результат: **'+Number(result.toPrecision(12)).toLocaleString('ru-RU')+'**\\n\\nВычислено локально, без обращения к AI-провайдеру.';
 }
 
-function loadNovaMemory(){ try{return JSON.parse(localStorage.getItem(NOVA_MEMORY_KEY)||'[]').filter(x=>x&&typeof x.text==='string')}catch{return[]} }
-function saveNovaMemory(items){localStorage.setItem(NOVA_MEMORY_KEY,JSON.stringify(items.slice(-100)));renderNovaMemory()}
-function renderNovaMemory(){const host=$('memoryList');if(!host)return;host.innerHTML='';loadNovaMemory().forEach((item,index)=>{const row=document.createElement('div');row.className='memory-entry';const span=document.createElement('span');span.textContent=item.text;const del=document.createElement('button');del.textContent='×';del.title='Удалить заметку';del.onclick=()=>{const all=loadNovaMemory();all.splice(index,1);saveNovaMemory(all)};row.append(span,del);host.append(row)})}
-function loadAutomations(){try{return JSON.parse(localStorage.getItem(NOVA_AUTOMATIONS_KEY)||'[]').filter(x=>x&&typeof x.command==='string')}catch{return[]}}
-function saveAutomations(items){localStorage.setItem(NOVA_AUTOMATIONS_KEY,JSON.stringify(items.slice(-50)));renderAutomations()}
-function renderAutomations(){const host=$('automationList');if(!host)return;host.innerHTML='';loadAutomations().forEach((item,index)=>{const row=document.createElement('div');row.className='memory-entry';const span=document.createElement('span');span.textContent=item.name+' · '+item.command;const run=document.createElement('button');run.textContent='▶';run.title='Запустить сценарий';run.onclick=()=>{if(!devProject){setWorkspace('developer');showToast('Сначала открой папку проекта','error');return}setWorkspace('developer');$('devTerminalCommand').value=item.command;runTerminalCommand()};const del=document.createElement('button');del.textContent='×';del.onclick=()=>{const all=loadAutomations();all.splice(index,1);saveAutomations(all)};row.append(span,run,del);host.append(row)})}
+
+function novaWorkspaceTypeKey(type) {
+  return ({ memory:NOVA_MEMORY_KEY, automation:NOVA_AUTOMATIONS_KEY, agent:NOVA_CUSTOM_AGENTS_KEY, project:NOVA_PROJECTS_KEY })[type] || '';
+}
+function getWorkspaceItems(type) {
+  const key = novaWorkspaceTypeKey(type);
+  if (!key) return [];
+  const items = safeParse(localStorage.getItem(key), []);
+  return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string') : [];
+}
+function setWorkspaceItems(type, items) {
+  const key = novaWorkspaceTypeKey(type);
+  if (!key) return;
+  localStorage.setItem(key, JSON.stringify(items));
+}
+function loadWorkspaceTombstones() {
+  const items = safeParse(localStorage.getItem(NOVA_WORKSPACE_TOMBSTONES_KEY), []);
+  return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string' && typeof item.type === 'string') : [];
+}
+function markWorkspaceItemDeleted(type, item) {
+  if (!item?.id) return;
+  const tombstones = loadWorkspaceTombstones().filter(entry => !(entry.type === type && entry.id === item.id));
+  tombstones.push({ type, id:String(item.id), updatedAt:Date.now() });
+  localStorage.setItem(NOVA_WORKSPACE_TOMBSTONES_KEY, JSON.stringify(tombstones.slice(-500)));
+  syncNovaWorkspaceData().catch(error => console.warn('[MAVYREN] Workspace deletion sync deferred:', error?.message || error));
+}
+function workspacePayload(type, item) {
+  if (type === 'memory') return { text:String(item.text || '').slice(0,5000), pinned:Boolean(item.pinned), createdAt:Number(item.createdAt || Date.now()) };
+  if (type === 'automation') return { name:String(item.name || '').slice(0,80), command:String(item.command || '').slice(0,1000), createdAt:Number(item.createdAt || Date.now()) };
+  if (type === 'agent') return { name:String(item.name || '').slice(0,48), role:String(item.role || '').slice(0,90), instructions:String(item.instructions || '').slice(0,6000), model:String(item.model || '').slice(0,160), icon:String(item.icon || '✳').slice(0,8) };
+  if (type === 'project') return { name:String(item.name || '').slice(0,48), createdAt:Number(item.createdAt || Date.now()) };
+  return {};
+}
+async function syncNovaWorkspaceData() {
+  const user = novaFirebaseUser || window.NOVA_FIREBASE?.auth?.currentUser;
+  const status = $('workspaceSyncStatus');
+  if (!user?.uid || !window.NOVA_FIREBASE?.ready) {
+    if (status) { status.textContent = 'Только на этом устройстве'; status.className = 'workspace-sync-status'; }
+    return false;
+  }
+  if (novaWorkspaceSyncPromise) return novaWorkspaceSyncPromise;
+  if (status) { status.textContent = 'Синхронизация…'; status.className = 'workspace-sync-status'; }
+  novaWorkspaceSyncPromise = (async () => {
+    const { db } = getFirebase();
+    const collection = db.collection('users').doc(user.uid).collection('workspaceData');
+    const snapshot = await collection.get();
+    const remote = new Map(snapshot.docs.map(doc => [doc.id, doc.data()]));
+    const tombstones = loadWorkspaceTombstones();
+    const remainingTombstones = [];
+    let batch = db.batch();
+    let writes = 0;
+    const queueWrite = (type, id, item, deleted, updatedAt) => {
+      const docId = type + '_' + id;
+      const payload = deleted ? null : workspacePayload(type, item);
+      batch.set(collection.doc(docId), {
+        ownerUid:user.uid, type, itemId:id, payload,
+        updatedAt:Number(updatedAt || Date.now()), deleted:Boolean(deleted),
+        serverUpdatedAt:window.firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge:true });
+      writes++;
+    };
+    const types = ['memory','automation','agent','project'];
+    for (const type of types) {
+      const local = getWorkspaceItems(type);
+      const localMap = new Map(local.map(item => [item.id, item]));
+      const tombMap = new Map(tombstones.filter(item => item.type === type).map(item => [item.id, item]));
+      const remoteMap = new Map([...remote.entries()].filter(([,value]) => value?.type === type).map(([id,value]) => [String(value.itemId || id.slice(type.length + 1)), value]));
+      const ids = new Set([...localMap.keys(), ...tombMap.keys(), ...remoteMap.keys()]);
+      const merged = [];
+      for (const id of ids) {
+        const localItem = localMap.get(id);
+        const tombstone = tombMap.get(id);
+        const remoteItem = remoteMap.get(id);
+        const localTime = Number(localItem?.updatedAt || localItem?.createdAt || 0);
+        const tombTime = Number(tombstone?.updatedAt || 0);
+        const remoteTime = Number(remoteItem?.updatedAt || 0);
+        if (tombstone && tombTime >= Math.max(localTime, remoteTime)) {
+          if (!remoteItem?.deleted || tombTime > remoteTime) queueWrite(type, id, null, true, tombTime);
+          continue;
+        }
+        if (remoteItem?.deleted && remoteTime >= localTime) continue;
+        if (localItem && (!remoteItem || localTime > remoteTime)) {
+          merged.push(localItem);
+          queueWrite(type, id, localItem, false, localTime);
+        } else if (remoteItem && !remoteItem.deleted && remoteItem.payload && typeof remoteItem.payload === 'object') {
+          merged.push({ ...remoteItem.payload, id, updatedAt:remoteTime });
+        } else if (localItem) {
+          merged.push(localItem);
+          queueWrite(type, id, localItem, false, localTime);
+        }
+      }
+      merged.sort((a,b) => Number(a.createdAt || a.updatedAt || 0) - Number(b.createdAt || b.updatedAt || 0));
+      setWorkspaceItems(type, merged.slice(-(type === 'memory' ? 100 : type === 'automation' ? 50 : type === 'agent' ? 30 : 60)));
+    }
+    if (writes) await batch.commit();
+    localStorage.setItem(NOVA_WORKSPACE_TOMBSTONES_KEY, JSON.stringify(remainingTombstones));
+    renderNovaMemory();
+    renderAutomations();
+    renderProjectList();
+    if (activeWorkspace === 'agents') renderAgentWorkspace();
+    if (status) { status.textContent = 'Облако синхронизировано'; status.className = 'workspace-sync-status is-synced'; }
+    return true;
+  })().catch(error => {
+    console.warn('[MAVYREN] Cloud workspace sync is unavailable; local data remains intact:', error?.message || error);
+    if (status) { status.textContent = 'Локально · проверь правила Firebase'; status.className = 'workspace-sync-status is-warning'; }
+    return false;
+  }).finally(() => { novaWorkspaceSyncPromise = null; });
+  return novaWorkspaceSyncPromise;
+}
+function loadNovaMemory(){ return getWorkspaceItems('memory').filter(x => typeof x.text === 'string'); }
+function saveNovaMemory(items){
+  const normalized = items.slice(-100).map(item => ({ ...item, id:item.id || newId(), createdAt:Number(item.createdAt || Date.now()), updatedAt:Date.now() }));
+  setWorkspaceItems('memory', normalized);
+  renderNovaMemory();
+  syncNovaWorkspaceData().catch(error => console.warn('[MAVYREN] Memory sync deferred:', error?.message || error));
+}
+function renderNovaMemory(){
+  const host=$('memoryList');if(!host)return;host.replaceChildren();
+  loadNovaMemory().forEach(item=>{
+    const row=document.createElement('div');row.className='memory-entry';
+    const span=document.createElement('span');span.textContent=item.text;row.append(span);
+    const pin=document.createElement('button');pin.type='button';pin.textContent=item.pinned?'★':'☆';pin.title=item.pinned?'Открепить заметку':'Закрепить заметку';
+    pin.addEventListener('click',()=>{const all=loadNovaMemory();const target=all.find(x=>x.id===item.id);if(!target)return;target.pinned=!target.pinned;saveNovaMemory(all)});
+    const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Удалить заметку';
+    del.addEventListener('click',()=>{const all=loadNovaMemory();const target=all.find(x=>x.id===item.id);if(target)markWorkspaceItemDeleted('memory',target);saveNovaMemory(all.filter(x=>x.id!==item.id))});
+    row.append(pin,del);host.append(row);
+  });
+}
+function loadAutomations(){ return getWorkspaceItems('automation').filter(x => typeof x.command === 'string'); }
+function saveAutomations(items){
+  const normalized=items.slice(-50).map(item=>({...item,id:item.id||newId(),createdAt:Number(item.createdAt||Date.now()),updatedAt:Date.now()}));
+  setWorkspaceItems('automation',normalized);renderAutomations();
+  syncNovaWorkspaceData().catch(error=>console.warn('[MAVYREN] Automation sync deferred:',error?.message||error));
+}
+function renderAutomations(){
+  const host=$('automationList');if(!host)return;host.replaceChildren();
+  loadAutomations().forEach(item=>{
+    const row=document.createElement('div');row.className='memory-entry';
+    const span=document.createElement('span');span.textContent=item.name+' · '+item.command;
+    const run=document.createElement('button');run.textContent='▶';run.title='Запустить сценарий';
+    run.onclick=()=>{if(!devProject){setWorkspace('developer');showToast('Сначала открой папку проекта','error');return}setWorkspace('developer');$('devTerminalCommand').value=item.command;runTerminalCommand()};
+    const del=document.createElement('button');del.textContent='×';del.title='Удалить сценарий';
+    del.onclick=()=>{markWorkspaceItemDeleted('automation',item);saveAutomations(loadAutomations().filter(x=>x.id!==item.id))};
+    row.append(span,run,del);host.append(row);
+  });
+}
+)}
 function renderDevFiles(){const host=$('devFileTree');host.innerHTML='';$('devFileCount').textContent=String(devFiles.filter(x=>x.type==='file').length);const dirs=devFiles.filter(x=>x.type==='directory');const files=devFiles.filter(x=>x.type==='file');[...dirs,...files].forEach(item=>{const btn=document.createElement('button');btn.className='dev-file-entry '+item.type+(item.path===devActiveFile?' active':'');btn.textContent=(item.type==='directory'?'▸ ':'')+(item.type==='file'?'▤ ':'')+item.path;btn.title=item.path;if(item.type==='file')btn.onclick=()=>openDevFile(item.path);host.append(btn)});if(!devFiles.length)host.innerHTML='<div class="dev-empty">В папке пока нет файлов.</div>'}
 async function openDevProject(){if(!window.nova.isDesktop){showToast('Редактор файлов и терминал доступны в Windows-приложении MAVYREN AI.','error');return}try{const project=await window.nova.openProject();if(!project)return;devProject=project;devFiles=project.files||[];devActiveFile=null;$('devProjectName').textContent=project.name;$('devProjectPath').textContent=project.path;renderDevFiles();$('devTerminalCommand').disabled=false;$('devTerminalRun').disabled=false;appendTerminal('Проект открыт: '+project.path,'muted')}catch(e){showToast(e.message||'Не удалось открыть проект','error')}}
 async function refreshDevFiles(){if(!devProject)return;try{devFiles=await window.nova.listProjectFiles();renderDevFiles()}catch(e){showToast(e.message||'Не удалось обновить список','error')}}
