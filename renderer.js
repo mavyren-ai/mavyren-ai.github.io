@@ -32,11 +32,29 @@ if (!window.nova) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = name || 'nova-output.txt';
+      link.download = name || 'mavyren-output.txt';
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
+      return true;
+    },
+    saveBinary: ({ name, base64, mime }) => {
+      if (typeof base64 !== 'string' || base64.length > 20000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+        throw new Error('Файл содержит некорректные данные или превышает лимит.');
+      }
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name || 'mavyren-file.bin';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       return true;
     },
     openExternal: url => window.open(url, '_blank', 'noopener,noreferrer')
@@ -2542,6 +2560,7 @@ async function generateNanoBananaImage() {
     });
     result.append(image, download);
     host.append(result);
+    saveNovaGeneratedImage({ prompt, model, size, mime, base64:data.image }).catch(error => console.warn('[MAVYREN] Gallery save deferred:', error?.message || error));
 
     status.classList.remove('is-loading', 'is-error');
     status.textContent = 'Готово. Изображение создано — его можно сохранить.';
@@ -2562,7 +2581,180 @@ async function generateNanoBananaImage() {
   }
 }
 
-async function generateImage(){const modelId=$('imageModelId').value.trim(),prompt=$('imagePrompt').value.trim();if(!modelId||!prompt)return showToast('Укажи ID image-модели и описание','error');$('imageGenerate').disabled=true;$('imageGenerate').textContent='Создаю…';try{const token=await getAccessToken();if(!token)return;const {data,error}=await supabaseClient.functions.invoke('nova-tools',{body:{action:'image',model:modelId,prompt,size:$('imageSize').value}});if(error)throw new Error(data?.error||error.message||'Генерация не удалась');imageGenerationData=data.image;if(data.nova_quota)updateQuotaDisplay(data.nova_quota);const mime=data.format==='jpeg'?'image/jpeg':data.format==='webp'?'image/webp':'image/png';const host=$('imageResult');host.innerHTML='';const img=document.createElement('img');img.src='data:'+mime+';base64,'+data.image;img.alt='Сгенерированное изображение';const save=document.createElement('button');save.className='dev-primary';save.textContent='Сохранить изображение';save.onclick=()=>window.nova.saveBinary({name:'nova-generated-image.'+(mime==='image/jpeg'?'jpg':mime==='image/webp'?'webp':'png'),base64:data.image,mime});host.append(img,save);showToast('Изображение создано')}catch(e){showToast(e.message||'Генерация изображения не удалась','error')}finally{$('imageGenerate').disabled=false;$('imageGenerate').textContent='Создать изображение ↗'}}
+
+const NOVA_MEDIA_DB_NAME = 'mavyren-ai-media-v1';
+let novaMediaDbPromise = null;
+function openNovaMediaDb() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('Галерея не поддерживается этим браузером.'));
+  if (novaMediaDbPromise) return novaMediaDbPromise;
+  novaMediaDbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(NOVA_MEDIA_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('images')) {
+        const store = db.createObjectStore('images', { keyPath:'id' });
+        store.createIndex('createdAt', 'createdAt', { unique:false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => { novaMediaDbPromise = null; reject(request.error || new Error('Не удалось открыть хранилище галереи.')); };
+    request.onblocked = () => { novaMediaDbPromise = null; reject(new Error('Закрой другие вкладки MAVYREN AI и повтори попытку.')); };
+  });
+  return novaMediaDbPromise;
+}
+async function listNovaGeneratedImages() {
+  const db = await openNovaMediaDb();
+  return await new Promise((resolve, reject) => {
+    const request = db.transaction('images', 'readonly').objectStore('images').getAll();
+    request.onsuccess = () => resolve((request.result || []).sort((a,b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)));
+    request.onerror = () => reject(request.error || new Error('Не удалось прочитать галерею.'));
+  });
+}
+async function deleteNovaGeneratedImage(id) {
+  const db = await openNovaMediaDb();
+  await new Promise((resolve, reject) => {
+    const request = db.transaction('images', 'readwrite').objectStore('images').delete(id);
+    request.onsuccess = () => resolve(true);
+    request.onerror = () => reject(request.error || new Error('Не удалось удалить изображение.'));
+  });
+  renderImageGallery();
+}
+async function saveNovaGeneratedImage({ prompt, model, size, mime, base64 }) {
+  if (typeof base64 !== 'string' || !base64 || base64.length > 14000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    showToast('Изображение не помещается в галерею. Сохрани его кнопкой загрузки.', 'error');
+    return false;
+  }
+  try {
+    const db = await openNovaMediaDb();
+    const item = {
+      id:newId(),
+      prompt:String(prompt || '').slice(0,12000),
+      model:String(model || '').slice(0,160),
+      size:String(size || '').slice(0,32),
+      mime:['image/png','image/jpeg','image/webp'].includes(mime) ? mime : 'image/png',
+      base64,
+      createdAt:Date.now()
+    };
+    await new Promise((resolve, reject) => {
+      const request = db.transaction('images', 'readwrite').objectStore('images').put(item);
+      request.onsuccess = () => resolve(true);
+      request.onerror = () => reject(request.error || new Error('Не удалось сохранить изображение.'));
+    });
+    const all = await listNovaGeneratedImages();
+    const excess = all.slice(15);
+    if (excess.length) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('images', 'readwrite');
+        excess.forEach(entry => tx.objectStore('images').delete(entry.id));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error || new Error('Не удалось очистить старые изображения.'));
+      });
+    }
+    renderImageGallery();
+    return true;
+  } catch (error) {
+    console.warn('[MAVYREN] Image gallery save failed:', error?.message || error);
+    showToast('Не удалось сохранить изображение в галерею. Нажми «Сохранить изображение» вручную.', 'error');
+    return false;
+  }
+}
+async function renderImageGallery() {
+  const host = $('imageGallery');
+  if (!host) return;
+  host.replaceChildren();
+  try {
+    const items = await listNovaGeneratedImages();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'image-gallery-empty';
+      empty.textContent = 'Галерея пока пустая. Создай первое изображение выше.';
+      host.append(empty);
+      return;
+    }
+    items.forEach(item => {
+      const card = document.createElement('article');
+      card.className = 'image-gallery-item';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = item.prompt || 'Изображение MAVYREN AI';
+      img.src = 'data:' + item.mime + ';base64,' + item.base64;
+      const meta = document.createElement('div');
+      meta.className = 'image-gallery-meta';
+      const label = document.createElement('span');
+      label.textContent = (item.model || 'MAVYREN') + ' · ' + new Date(item.createdAt).toLocaleDateString('ru-RU');
+      label.title = item.prompt || '';
+      const actions = document.createElement('div');
+      actions.className = 'image-gallery-actions';
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.textContent = '↓';
+      download.title = 'Скачать изображение';
+      download.addEventListener('click', async () => {
+        try {
+          const ext = item.mime === 'image/jpeg' ? 'jpg' : item.mime === 'image/webp' ? 'webp' : 'png';
+          await window.nova.saveBinary({ name:'mavyren-image-' + item.id + '.' + ext, base64:item.base64, mime:item.mime });
+          showToast('Изображение сохранено');
+        } catch (error) { showToast(error?.message || 'Не удалось сохранить изображение.', 'error'); }
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.title = 'Удалить изображение из галереи';
+      remove.addEventListener('click', async () => {
+        if (!confirm('Удалить это изображение из галереи?')) return;
+        try { await deleteNovaGeneratedImage(item.id); showToast('Изображение удалено'); }
+        catch (error) { showToast(error?.message || 'Не удалось удалить изображение.', 'error'); }
+      });
+      actions.append(download, remove);
+      meta.append(label, actions);
+      card.append(img, meta);
+      host.append(card);
+    });
+  } catch (error) {
+    const empty = document.createElement('div');
+    empty.className = 'image-gallery-empty';
+    empty.textContent = 'Галерея недоступна: ' + (error?.message || 'ошибка хранилища');
+    host.append(empty);
+  }
+}
+
+async function generateImage() {
+  const modelId = $('imageModelId').value.trim();
+  const prompt = $('imagePrompt').value.trim();
+  const size = $('imageSize').value;
+  if (!modelId || !prompt) return showToast('Укажи ID image-модели и описание', 'error');
+  $('imageGenerate').disabled = true;
+  $('imageGenerate').textContent = 'Создаю…';
+  try {
+    const token = await getAccessToken();
+    if (!token) return;
+    const { data, error } = await supabaseClient.functions.invoke('nova-tools', { body:{ action:'image', model:modelId, prompt, size } });
+    if (error) throw new Error(data?.error || error.message || 'Генерация не удалась');
+    if (!data || typeof data.image !== 'string' || data.image.length > 14000000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.image)) {
+      throw new Error('Сервис вернул некорректное изображение.');
+    }
+    imageGenerationData = data.image;
+    if (data.nova_quota) updateQuotaDisplay(data.nova_quota);
+    const mime = data.format === 'jpeg' ? 'image/jpeg' : data.format === 'webp' ? 'image/webp' : 'image/png';
+    const host = $('imageResult');
+    host.replaceChildren();
+    const img = document.createElement('img');
+    img.src = 'data:' + mime + ';base64,' + data.image;
+    img.alt = 'Сгенерированное изображение';
+    const save = document.createElement('button');
+    save.className = 'dev-primary';
+    save.textContent = 'Сохранить изображение';
+    save.onclick = () => window.nova.saveBinary({ name:'mavyren-generated-image.' + (mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png'), base64:data.image, mime });
+    host.append(img, save);
+    saveNovaGeneratedImage({ prompt, model:modelId, size, mime, base64:data.image }).catch(galleryError => console.warn('[MAVYREN] Gallery save deferred:', galleryError?.message || galleryError));
+    showToast('Изображение создано');
+  } catch (error) {
+    showToast(error?.message || 'Генерация изображения не удалась', 'error');
+  } finally {
+    $('imageGenerate').disabled = false;
+    $('imageGenerate').textContent = 'Создать изображение ↗';
+  }
+}
 async function startVoiceDictation(target){
  const status=$('voiceAssistantStatus');
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -2814,6 +3006,7 @@ $('voiceAssistantStop').addEventListener('click',()=>{if(recognition){try{recogn
 $('imageGenerate').addEventListener('click',generateImage);
 $('nanoBananaModel').addEventListener('input', updateNanoBananaModelHint);
 $('nanoBananaGenerate').addEventListener('click', generateNanoBananaImage);
+$('imageGalleryRefresh')?.addEventListener('click', renderImageGallery);
 $('nanoBananaModel').addEventListener('change', updateNanoBananaModelHint);
 $('nanoBananaPrompt').addEventListener('input', () => { $('nanoBananaPromptCount').textContent = $('nanoBananaPrompt').value.length.toLocaleString('ru-RU') + ' / 12 000'; });
 $('automationSave').addEventListener('click',()=>{const name=$('automationName').value.trim(),command=$('automationCommand').value.trim();if(!name||!command)return showToast('Укажи название и команду','error');if(command.length>1000)return showToast('Команда слишком длинная','error');const all=loadAutomations();all.push({id:newId(),name,command});saveAutomations(all);$('automationName').value='';$('automationCommand').value='';showToast('Сценарий сохранён')});
@@ -3383,6 +3576,6 @@ document.addEventListener('keydown', e => {
   activeProjectFilter = localStorage.getItem(NOVA_PROJECTS_KEY + ':active-filter') || 'all';
   const startup = $('novaStartupScreen');
   if (startup) startup.addEventListener('animationend', event => { if (event.target === startup) startup.remove(); }, { once: true });
-  $('modelSelect').value = model; updateModelLabel(); updateModelDisplay(); loadConversations(); renderProjectList(); updateSiteCodeCount(); renderCodexTeamGrid(true); $('codexSynthesisName').textContent = getModelName(); setWorkspace('chat');renderNovaMemory();renderAutomations();startPromptTypewriter();if(window.nova.isDesktop){devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(devTerminalSession&&event.id!==devTerminalSession)return;if(!devTerminalSession)devTerminalSession=event.id;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)})}
+  $('modelSelect').value = model; updateModelLabel(); updateModelDisplay(); loadConversations(); renderProjectList(); updateSiteCodeCount(); renderCodexTeamGrid(true); $('codexSynthesisName').textContent = getModelName(); setWorkspace('chat');renderNovaMemory();renderAutomations();renderImageGallery();startPromptTypewriter();if(window.nova.isDesktop){devTerminalUnsubscribe=window.nova.onTerminalData(event=>{if(devTerminalSession&&event.id!==devTerminalSession)return;if(!devTerminalSession)devTerminalSession=event.id;if(event.stream==='exit'){appendTerminal('Процесс завершён · код '+event.code,'muted');devTerminalSession=null;$('devTerminalStop').disabled=true}else appendTerminal(event.data,event.stream)})}
   await initializeFirebaseAuth();
 })();
