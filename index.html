@@ -52,7 +52,7 @@
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261215-readable-nav-2">
+  <link rel="stylesheet" href="styles.css?v=20261215-mavyren-3-0">
 </head>
 <body>
 <div class="nova-startup-screen" id="novaStartupScreen" aria-hidden="true">
@@ -69,12 +69,14 @@
     <a id="brandHomeLink" class="brand-row brand-home-link" href="./" aria-label="На главную MAVYREN AI">
       <div class="brand-mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 30V10l13 13 13-13v20"/></svg></div>
       <div class="brand-copy"><strong>MAVYREN<span>AI</span></strong></div>
-      <span class="version-tag">2.0</span>
+      <span class="version-tag">3.0</span>
     </a>
 
     <button id="newChat" class="new-chat-btn"><span class="plus-icon">＋</span><span>Новый диалог</span></button>
 
     <div class="sidebar-section">
+      <div class="project-sidebar-head"><span class="history-label">ПРОЕКТЫ</span><button id="projectCreateButton" type="button" class="project-create-button" title="Создать проект">＋ Новый</button></div>
+      <div id="projectList" class="project-list"><button type="button" class="project-filter active" data-project-id="all"><span>Все диалоги</span><small>0</small></button></div>
       <label class="search-box"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"/><path d="m13 13 4 4"/></svg><input id="historySearch" type="search" placeholder="Поиск по перепискам"></label>
       <div class="history-label" id="pinnedHeading">ЗАКРЕПЛЁННЫЕ</div>
       <div id="pinnedList" class="history-list compact-list"><div class="history-empty">Закрепи важные диалоги</div></div>
@@ -125,15 +127,16 @@
           <button id="navChat" class="workspace-tab active" type="button" aria-current="page"><span class="workspace-tab-icon">◉</span> Чат</button>
           <button id="navAdmin" class="workspace-tab admin-tab" type="button" hidden>▦ ADMIN</button>
           <button id="navCodex" class="workspace-tab codex-tab" type="button"><span class="workspace-tab-icon">⌘</span> CODEX <span class="workspace-tab-count">24</span></button><button id="navNanoBanana" class="workspace-tab nano-banana-tab" type="button"><span class="workspace-tab-icon">🍌</span> NANO BANANA</button>
-          <button id="navDeveloper" class="workspace-tab developer-tab" type="button" hidden><span class="workspace-tab-icon">⌘</span> DEV</button>
-          <button id="navResearch" class="workspace-tab" type="button" hidden><span class="workspace-tab-icon">⌕</span> RESEARCH</button>
-          <button id="navCompare" class="workspace-tab" type="button" hidden><span class="workspace-tab-icon">⇄</span> LAB</button>
-          <button id="navTools" class="workspace-tab" type="button" hidden><span class="workspace-tab-icon">✳</span> TOOLS</button><button id="navAgents" class="workspace-tab" type="button">♙ AGENTS</button><button id="navPlugins" class="workspace-tab" type="button">⌘ PLUGINS</button><button id="navPlans" class="workspace-tab" type="button"><span class="workspace-tab-icon">✦</span> ТАРИФЫ</button><button id="navContacts" class="workspace-tab" type="button"><span class="workspace-tab-icon">◎</span> КОНТАКТЫ</button>
+          <button id="navDeveloper" class="workspace-tab developer-tab" type="button"><span class="workspace-tab-icon">⌘</span> DEV</button>
+          <button id="navResearch" class="workspace-tab" type="button"><span class="workspace-tab-icon">⌕</span> RESEARCH</button>
+          <button id="navCompare" class="workspace-tab" type="button"><span class="workspace-tab-icon">⇄</span> LAB</button>
+          <button id="navTools" class="workspace-tab" type="button"><span class="workspace-tab-icon">✳</span> TOOLS</button><button id="navAgents" class="workspace-tab" type="button">♙ AGENTS</button><button id="navPlugins" class="workspace-tab" type="button">⌘ PLUGINS</button><button id="navPlans" class="workspace-tab" type="button"><span class="workspace-tab-icon">✦</span> ТАРИФЫ</button><button id="navContacts" class="workspace-tab" type="button"><span class="workspace-tab-icon">◎</span> КОНТАКТЫ</button>
         </nav>
       </div>
       <div class="topbar-actions">
         <div class="connection-pill" id="apiStatus"><span class="status-dot"></span><span id="apiStatusText">Нужен вход</span></div>
         <button id="authEntryButton" class="auth-entry-button" type="button" aria-label="Войти или зарегистрироваться" title="Войти или зарегистрироваться"><span class="auth-entry-icon" aria-hidden="true">♙</span><span id="authEntryLabel" class="auth-entry-label">Войти / регистрация</span><span id="authEntryShortLabel" class="auth-entry-short-label">Войти</span></button>
+        <button id="modelAutoToggle" class="model-auto-toggle" type="button" aria-pressed="false" title="Автоматически выбирать модель MAVYREN под задачу">AUTO</button>
         <div class="model-picker-wrap" title="Выбрать ИИ под задачу">
           <button id="modelPickerButton" class="model-picker-button" type="button" aria-haspopup="dialog" aria-expanded="false">
             <span class="model-icon">✳</span><span class="model-picker-copy"><strong id="modelCurrentName">GLM 5.3 FlashX</strong><small id="modelCurrentHint">Универсальные задачи и быстрые правки</small></span><span class="select-chevron">⌄</span>
@@ -360,10 +363,11 @@
     <section class="tools-workspace" id="toolsWorkspace" hidden>
       <div class="tool-page-scroll"><header class="tool-heading"><span class="dev-eyebrow">MAVYREN / PERSONAL SYSTEM</span><h1>Your <em>AI toolkit.</em></h1><p>Память, файлы, голос, изображения и автоматизация.</p></header>
         <div class="tools-grid">
-          <section class="tool-card"><h2>Долговременная память</h2><p>Локальные заметки, которые MAVYREN сможет использовать в будущих запросах. Данные остаются в профиле приложения.</p><textarea id="memoryInput" rows="3" placeholder="Например: работаю над игрой на Godot 4, проект называется..."></textarea><div class="tool-actions"><button id="memorySave" class="dev-primary">Сохранить заметку</button><button id="memoryClear">Очистить память</button></div><div id="memoryList" class="memory-list"></div></section>
+          <section class="tool-card"><div class="tool-card-heading"><h2>Долговременная память</h2><span id="workspaceSyncStatus" class="workspace-sync-status">Локальная память</span></div><p>Сохраняй только полезные факты по своему желанию. После публикации правил Firebase заметки, агенты, проекты и сценарии синхронизируются между устройствами.</p><textarea id="memoryInput" rows="3" placeholder="Например: работаю над игрой на Godot 4, проект называется..."></textarea><div class="tool-actions"><button id="memorySave" class="dev-primary">Сохранить заметку</button><button id="memoryClear">Очистить память</button></div><div id="memoryList" class="memory-list"></div></section>
           <section class="tool-card"><h2>Анализ файлов</h2><p>PDF, DOCX, TXT, Markdown, код и изображения. Файл передаётся выбранной модели как вложение.</p><label class="file-drop">＋ Выбрать файлы<input id="analysisFiles" type="file" multiple accept=".pdf,.docx,.txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.xml,.sql,.gd,.log,image/png,image/jpeg,image/webp" hidden></label><div id="analysisFileList" class="memory-list"></div><textarea id="analysisQuestion" rows="2" placeholder="Что нужно найти или объяснить в файлах?"></textarea><button id="analysisRun" class="dev-primary">Анализировать файлы ↗</button></section>
           <section class="tool-card"><h2>Голосовой помощник</h2><p>Распознавание речи и озвучивание ответов средствами браузера / Windows.</p><textarea id="voiceAssistantInput" rows="3" placeholder="Нажми «Начать диктовку» или напиши запрос голосовому помощнику..."></textarea><div class="tool-actions"><button id="voiceAssistantStart" class="dev-primary">🎙 Начать диктовку</button><button id="voiceAssistantAsk">Отправить в MAVYREN</button><button id="voiceAssistantSpeak">Озвучить последний ответ</button><button id="voiceAssistantStop">Остановить речь</button></div><div id="voiceAssistantStatus" class="tool-status">Готов к работе</div></section>
           <section class="tool-card"><h2>Генерация изображений</h2><p>Укажи ID модели генерации изображений. Доступность проверяется реальным запросом.</p><label for="imageModelId">ID МОДЕЛИ</label><input id="imageModelId" placeholder="Например, image model ID из каталога"><label for="imagePrompt">ОПИСАНИЕ ИЗОБРАЖЕНИЯ</label><textarea id="imagePrompt" rows="3" placeholder="Опиши сцену, стиль, композицию и детали..."></textarea><div class="tool-actions"><select id="imageSize"><option>1024x1024</option><option>1536x1024</option><option>1024x1536</option></select><button id="imageGenerate" class="dev-primary">Создать изображение ↗</button></div><div id="imageResult" class="image-result"></div></section>
+          <section class="tool-card image-gallery-card"><div class="tool-card-heading"><h2>Галерея генераций</h2><button id="imageGalleryRefresh" type="button" class="tool-link-button">Обновить</button></div><p>Последние изображения хранятся локально в этом браузере или приложении.</p><div id="imageGallery" class="image-gallery"><div class="dev-empty">Здесь появятся созданные изображения.</div></div></section>
           <section class="tool-card"><h2>MAVYREN COMMUNITY</h2><p>Публикуй идеи, делись промптами, показывай проекты и обсуждай работы других пользователей.</p><a class="dev-primary" href="community.html" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Открыть сообщество ↗</a></section>
           <section class="tool-card"><h2>MAVYREN SUPPORT</h2><p>Создавай заявки, получай ответы команды и храни историю обращений в своём аккаунте.</p><a class="dev-primary" href="support.html" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Открыть центр поддержки ↗</a></section>
           <section class="tool-card"><h2>Автоматизация задач</h2><p>Локальные сценарии, которые можно запускать вручную. Не выполняются в фоне и не обходят подтверждения.</p><label for="automationName">НАЗВАНИЕ СЦЕНАРИЯ</label><input id="automationName" placeholder="Например: проверить проект перед сборкой"><label for="automationCommand">КОМАНДА</label><input id="automationCommand" placeholder="npm run check"><div class="tool-actions"><button id="automationSave" class="dev-primary">Сохранить сценарий</button><button id="automationRun">Запустить выбранный</button></div><div id="automationList" class="memory-list"></div></section>
